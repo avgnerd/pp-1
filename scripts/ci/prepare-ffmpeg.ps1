@@ -18,7 +18,6 @@ param()
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$asset = "ffmpeg-n9.0-latest-win64-gpl-9.0.zip"
 $baseUrl = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest"
 
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
@@ -110,6 +109,45 @@ if ($existing) {
   & $existing -hide_banner -version | Select-Object -First 1
   exit 0
 }
+
+# Discover the gpl asset instead of pinning a file name, so a new FFmpeg release does not 404 the
+# hardcoded one. The by-tag endpoint is used because the release list also carries autobuild-*
+# releases created in the same minute as latest, and /download/latest/... serves that tagged release.
+$releaseUrl = "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/tags/latest"
+$headers = @{
+  Accept                 = "application/vnd.github+json"
+  "X-GitHub-Api-Version" = "2022-11-28"
+  "User-Agent"           = "dvfs-ci-prepare-ffmpeg"
+}
+# The token only raises the 60/hour anonymous limit that shared runner IPs can exhaust.
+if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
+try {
+  $release = Invoke-RestMethod -Uri $releaseUrl -Headers $headers -TimeoutSec 60 -ErrorAction Stop
+} catch {
+  $hint = if ($env:GITHUB_TOKEN) { "" } else { "; set GITHUB_TOKEN to raise the anonymous GitHub rate limit" }
+  throw "failed to read the latest FFmpeg-Builds release from $releaseUrl ($($_.Exception.Message))$hint"
+}
+
+$assetPattern = '^ffmpeg-n(\d+(?:\.\d+)*)-latest-win64-gpl-(\d+(?:\.\d+)*)\.zip$'
+$assetNames = @($release.assets.name | Where-Object { $_ })
+$asset = $null
+$assetVersion = $null
+foreach ($name in $assetNames) {
+  $match = [regex]::Match([string]$name, $assetPattern)
+  if (-not $match.Success) { continue }
+  if ($match.Groups[1].Value -ne $match.Groups[2].Value) { continue }
+  $parsed = $null
+  if (-not [version]::TryParse($match.Groups[1].Value, [ref]$parsed)) { continue }
+  if ($null -eq $assetVersion -or $parsed -gt $assetVersion) {
+    $asset = [string]$name
+    $assetVersion = $parsed
+  }
+}
+if (-not $asset) {
+  $seen = if ($assetNames.Count -gt 0) { $assetNames -join ", " } else { "the release lists no assets" }
+  throw "no ffmpeg-n<version>-latest-win64-gpl-<version>.zip asset in the latest release; available: $seen"
+}
+Write-Host "Selected $asset (version $assetVersion)"
 
 $work = Assert-TempChild (Join-Path $tempRoot ("dvfs-ffmpeg-dl-" + [guid]::NewGuid().ToString("N"))) "download directory"
 New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
