@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
@@ -51,7 +51,11 @@ jobs:
           Write-Output "logical CPUs: $env:NUMBER_OF_PROCESSORS"
           Write-Output ("total memory GB: " + [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 2))
 
+      # The token only raises the hourly API limit: shared runner IPs can exhaust the anonymous
+      # 60-request limit that the asset lookup would otherwise draw on.
       - name: Install ffmpeg with libx264
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: ./scripts/ci/prepare-ffmpeg.ps1
 
       - name: Build Go packages

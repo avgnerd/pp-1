@@ -35,3 +35,5 @@
 # local-only build script and its output
 /scripts/build-release.ps1
 /release/
+# Playwright CLI output (may contain credentials)
+.playwright-cli/
